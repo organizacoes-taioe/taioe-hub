@@ -4,8 +4,13 @@ main.revisao { max-width: 760px; padding-top: 0; }
 /* A barra do topo, fixa ao rolar: voltar, o tipo, quantas faltam e «Próxima». */
 .barra { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; background: var(--fundo); padding: 12px 0 10px; border-bottom: 1px solid var(--borda); margin: 0 0 18px; }
 .barra .voltar { text-decoration: none; font-size: .95rem; white-space: nowrap; }
-.escolher-tipo { flex: 1 1 220px; margin: 0; font-weight: 400; }
+.escolher-tipo { flex: 1 1 170px; margin: 0; font-weight: 400; }
 .escolher-tipo select { width: 100%; padding: 8px 10px; font-weight: 700; }
+/* O filtro por livro (Bíblia) ou por obra (Biblioteca), quando o tipo tem mais de um. */
+.escolher-filtro { flex: 1 1 150px; margin: 0; font-weight: 400; }
+/* Com o filtro, a contagem já aparece nele: «Faltam» sai, para a barra caber numa linha. */
+.barra.com-filtro .faltam { display: none; }
+.escolher-filtro select { width: 100%; padding: 8px 10px; }
 .faltam { font-weight: 600; color: var(--apagado); white-space: nowrap; }
 .barra button.proxima { margin: 0; padding: 8px 14px; white-space: nowrap; }
 /* No celular, uma linha só: a seta de voltar, o tipo (com quantas faltam) e «Próxima». */
@@ -13,14 +18,21 @@ main.revisao { max-width: 760px; padding-top: 0; }
   .barra { flex-wrap: nowrap; gap: 10px; padding: 10px 0 8px; }
   .barra .voltar { font-size: 1.3rem; }
   .barra .voltar .palavra, .faltam { display: none; }
-  .escolher-tipo { flex: 1 1 auto; min-width: 0; }
+  .barra { flex-wrap: wrap; }
+  .escolher-tipo { flex: 1 1 0; min-width: 0; }
   .barra button.proxima { padding: 8px 10px; }
+  .escolher-filtro { order: 5; flex: 1 1 100%; }
 }
 
-.capitulo { margin: 18px 0 34px; }
-.titulo-cap { font-size: 1.4rem; margin: 0 0 4px; }
+.capitulo { margin: 18px 0 40px; }
+.titulo-cap { font-size: 1.5rem; font-weight: 800; margin: 0 0 2px; }
+.capitulo > .pequeno, .sub-secao { color: var(--apagado); }
+/* Os links de apoio («Abrir o capítulo», «ver no site», «original»): sem sublinhado até o cursor passar. */
+.capitulo > .pequeno a, .sub-secao a, .autoria a { text-decoration: none; font-weight: 600; }
+.capitulo > .pequeno a:hover, .sub-secao a:hover, .autoria a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.vazio-filtro { color: var(--apagado); margin: 28px 0; }
 .secao { margin: 22px 0; }
-.titulo-secao { font-size: 1.15rem; margin: 0; padding-bottom: 6px; border-bottom: 1px solid var(--borda); }
+.titulo-secao { font-size: 1.1rem; margin: 0; padding-bottom: 6px; border-bottom: 1px solid var(--borda); }
 .sub-secao { color: var(--apagado); margin: 6px 0 10px; }
 .secao-texto p { margin: 0 0 10px; color: var(--apagado); }
 .vazio { color: var(--apagado); margin: 28px 0; }
@@ -28,7 +40,7 @@ main.revisao { max-width: 760px; padding-top: 0; }
 .respondidas { margin: 36px 0 20px; border-top: 2px solid var(--borda); padding-top: 14px; }
 .respondidas > summary { cursor: pointer; font-weight: 700; color: var(--apagado); }
 
-.cartao { background: var(--caixa); border: 1px solid var(--borda); border-radius: 12px; padding: 12px 14px; margin: 12px 0 14px; }
+.cartao { background: var(--caixa); border: 1px solid var(--borda); border-radius: 14px; padding: 16px 18px; margin: 14px 0 18px; }
 .cartao h3 { font-size: 1.05rem; margin: 0 0 6px; }
 .cartao-ref { color: var(--acento); font-size: .82rem; font-weight: 700; letter-spacing: .03em; margin: 0 0 6px; }
 .versiculo { font-style: italic; color: var(--apagado); margin: 0 0 8px; border-left: 3px solid var(--borda); padding-left: 10px; }
@@ -41,14 +53,18 @@ main.revisao { max-width: 760px; padding-top: 0; }
 .aviso-texto { border-left: 3px solid var(--acento); padding-left: 10px; margin: 8px 0; }
 .tema-texto .cartao-texto { font-size: 1.05rem; margin: 0 0 4px; }
 
-.resposta { border-top: 1px dashed var(--borda); margin-top: 10px; padding-top: 10px; }
-.resposta.respondido { border-top-style: solid; border-top-color: var(--ok); }
-.cartao.respondido { border-color: var(--ok); }
-.opcoes { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
-.opcao { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; cursor: pointer; font-weight: 400; }
-.opcao input { flex: none; margin: 0; transform: translateY(1px); }
+.resposta { margin-top: 14px; }
+/* Respondido: só uma faixa verde à esquerda. */
+.cartao.respondido { border-left: 4px solid var(--ok); padding-left: 15px; }
+.opcoes { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.opcao { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; cursor: pointer; font-weight: 400; margin: 0;
+  padding: 9px 12px; border: 1px solid var(--borda); border-radius: 10px; background: var(--fundo); }
+.opcao:hover { border-color: var(--acento); }
+.opcao:has(input:checked) { border-color: var(--acento); background: var(--acento-fraco); }
+.opcao:has(input:focus-visible) { outline: 2px solid var(--acento); outline-offset: 1px; }
+.opcao input { flex: none; margin: 0; transform: translateY(1px); accent-color: var(--acento); }
 .opcao-texto { flex: 1; min-width: 60%; }
-.opcao-nota { flex-basis: 100%; padding-left: 22px; color: var(--apagado); font-size: .88rem; }
+.opcao-nota { flex-basis: 100%; padding-left: 23px; color: var(--apagado); font-size: .88rem; }
 .etiqueta { display: inline-block; padding: 0 8px; border: 1px solid var(--acento); border-radius: 999px; font-size: .72rem; font-weight: 700; color: var(--acento); }
 .resposta textarea, .resposta select { width: 100%; font: inherit; color: var(--texto); background: var(--fundo); border: 1px solid var(--borda); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; }
 .resposta textarea:focus, .resposta select:focus { outline: 2px solid var(--acento); outline-offset: 1px; }

@@ -78,9 +78,11 @@
     var nome = 'r-' + est.tipo + '-' + itemId.replace(/[^a-z0-9]/g, '-');
     var radios = el('div', 'opcoes');
     var campo = el('textarea', 'campo'); campo.rows = 4; campo.hidden = true;
+    // Sem o corretor do navegador: em inglês, ele sublinhava de vermelho todo o texto já escrito (29/11/2026).
+    campo.spellcheck = false;
     campo.setAttribute('aria-label', 'Novo texto');
     var sel = el('select', 'mover'); sel.hidden = true; sel.setAttribute('aria-label', 'Tema de destino');
-    var expl = el('textarea', 'explicacao'); expl.rows = 2;
+    var expl = el('textarea', 'explicacao'); expl.rows = 2; expl.spellcheck = false;
     expl.placeholder = 'Por quê? (opcional)';
     expl.setAttribute('aria-label', 'Explicação');
     var estado = el('p', 'estado pequeno');
@@ -315,8 +317,9 @@
 
   // ------------------------------------------------------------ uma página de revisão
 
-  function cabecalhoCap(cap, destino) {
+  function cabecalhoCap(est, cap, destino) {
     var w = el('section', 'capitulo');
+    w.setAttribute('data-grupo', grupoDe(est.tipo, cap).id);
     w.appendChild(el('h2', 'titulo-cap', cap.rotulo));
     var p = el('p', 'pequeno');
     if (seguro(cap.url)) p.appendChild(link(cap.url, cap.rotuloUrl || 'Abrir o capítulo'));
@@ -361,13 +364,80 @@
         ['fila', 'fim'].forEach(function (k) {
           var soLeitura = !por.fila.length && !por.fim.length && leitura.length && k === kLeitura;
           if (!por[k].length && !soLeitura) return;
-          var capEl = blocos[k] || (blocos[k] = cabecalhoCap(cap, raiz[k]));
+          var capEl = blocos[k] || (blocos[k] = cabecalhoCap(est, cap, raiz[k]));
           var secEl = cabecalhoSec(s, capEl);
           leitura.forEach(function (x) { secEl.appendChild(itemCasos(x)); });
           por[k].forEach(function (x) { secEl.appendChild(cartao(est, x)); });
         });
       });
     });
+  }
+
+  // ------------------------------------------------------------ filtro por livro ou obra
+
+  /* Pedido do Gere (29/11/2026): escolher de qual livro da Bíblia (ou de qual obra) responder. Na
+     Bíblia, o grupo é o livro (o id do capítulo sem o número: «josue-1» → «josue»); nos outros
+     tipos, cada capítulo da página já é uma obra. */
+  var POR_LIVRO = { 'biblia': true, 'biblia-comentarios': true };
+  function grupoDe(tipo, cap) {
+    if (!POR_LIVRO[tipo]) return { id: cap.id || cap.rotulo, rotulo: cap.rotulo };
+    var rotulo = String(cap.rotulo || '').replace(/\s+\d+(\s*\(\d+\))?$/, '');
+    if (rotulo === 'Salmo') rotulo = 'Salmos';
+    return { id: String(cap.id || rotulo).replace(/-\d+$/, ''), rotulo: rotulo };
+  }
+  // [{ id, rotulo, faltam }] na ordem da página.
+  function grupos(est) {
+    var lista = [], por = {}, respostas = est.c.respostas;
+    ((est.c.dados || {}).capitulos || []).forEach(function (cap) {
+      var g = grupoDe(est.tipo, cap);
+      if (!por[g.id]) { por[g.id] = { id: g.id, rotulo: g.rotulo, faltam: 0 }; lista.push(por[g.id]); }
+      (cap.secoes || []).forEach(function (s) {
+        (s.itens || []).forEach(function (x) { if (x.tipo !== 'casos' && !respostas[x.id]) por[g.id].faltam++; });
+      });
+    });
+    return lista;
+  }
+  function chaveFiltro(tipo) { return 'hub:' + PAGINA + '-filtro:' + tipo; }
+  function filtroDe(est) {
+    if (est.filtro === undefined) {
+      est.filtro = '';
+      try { est.filtro = localStorage.getItem(chaveFiltro(est.tipo)) || ''; } catch (e) {}
+      if (est.filtro && !grupos(est).some(function (g) { return g.id === est.filtro; })) est.filtro = '';
+    }
+    return est.filtro;
+  }
+  function aplicarFiltro(est) {
+    if (!est.raiz) return;
+    var f = filtroDe(est);
+    Array.prototype.forEach.call(est.raiz.querySelectorAll('.capitulo'), function (c) {
+      c.hidden = !!f && c.getAttribute('data-grupo') !== f;
+    });
+    var vazio = est.raiz.querySelector('.vazio-filtro');
+    var algum = Array.prototype.some.call(est.raiz.querySelectorAll('.fila .capitulo'), function (c) { return !c.hidden; });
+    vazio.hidden = !f || algum;
+  }
+  function montarFiltro(est) {
+    var sel = H.$('filtro'), lista = grupos(est), f = filtroDe(est);
+    H.$('escolher-filtro').hidden = lista.length < 2;
+    H.$('barra').classList.toggle('com-filtro', lista.length >= 2);
+    sel.textContent = '';
+    var total = lista.reduce(function (n, g) { return n + g.faltam; }, 0);
+    var todos = el('option', null, (POR_LIVRO[est.tipo] ? 'Todos os livros' : 'Todas as obras') + ' (' + total + ')');
+    todos.value = ''; sel.appendChild(todos);
+    lista.forEach(function (g) {
+      if (!g.faltam && g.id !== f) return;
+      var o = el('option', null, g.rotulo + ' (' + g.faltam + ')'); o.value = g.id; sel.appendChild(o);
+    });
+    sel.value = f;
+  }
+  function filtrar(valor) {
+    var est = estados[atual];
+    if (!est || !est.c) return;
+    est.filtro = valor;
+    try { if (valor) localStorage.setItem(chaveFiltro(est.tipo), valor); else localStorage.removeItem(chaveFiltro(est.tipo)); } catch (e) {}
+    aplicarFiltro(est);
+    resumir();
+    window.scrollTo(0, 0);
   }
 
   // ------------------------------------------------------------ a fila de um tipo
@@ -378,6 +448,8 @@
     montarPagina(est, fila, fim);
     raiz.appendChild(fila);
     if (!fila.firstChild) fila.appendChild(el('p', 'vazio', 'Nada esperando você aqui.'));
+    var vazio = el('p', 'vazio-filtro', 'Nada esperando você neste filtro.'); vazio.hidden = true;
+    fila.appendChild(vazio);
     if (fim.firstChild) {
       var n = F.contar(est.c).respondidas;
       var det = el('details', 'respondidas');
@@ -400,6 +472,11 @@
     var sel = H.$('tipo');
     TIPOS.forEach(function (t, k) { sel.options[k].textContent = rotuloOpcao(t); });
     var est = estados[atual], n = est && est.c ? F.contar(est.c) : null;
+    if (est && est.c) {
+      montarFiltro(est);
+      var f = filtroDe(est);
+      if (f) n = { faltam: (grupos(est).filter(function (g) { return g.id === f; })[0] || { faltam: 0 }).faltam };
+    } else { H.$('escolher-filtro').hidden = true; H.$('barra').classList.remove('com-filtro'); }
     H.$('faltam').textContent = !n ? '' : n.faltam ? (n.faltam === 1 ? 'Falta 1' : 'Faltam ' + n.faltam) : 'Tudo respondido';
     H.$('proxima').disabled = !n || !n.faltam;
   }
@@ -409,7 +486,7 @@
     var est = estados[atual];
     if (!est || !est.raiz) return;
     var barra = H.$('barra').getBoundingClientRect().bottom;
-    var todas = Array.prototype.filter.call(est.raiz.querySelectorAll('.fila .pendencia'), function (c) { return !c.classList.contains('respondido'); });
+    var todas = Array.prototype.filter.call(est.raiz.querySelectorAll('.fila .pendencia'), function (c) { return !c.classList.contains('respondido') && !c.closest('.capitulo').hidden; });
     if (!todas.length) return;
     var alvo = todas.filter(function (c) { return c.getBoundingClientRect().top > barra + 12; })[0] || todas[0];
     // A primeira pendência de uma seção (ou de um capítulo) aparece com o título dela.
@@ -452,6 +529,7 @@
       est.raiz = montar(est);
       H.$('tipos').appendChild(est.raiz);
     }
+    aplicarFiltro(est);
     resumir();
     window.scrollTo(0, 0);
   }
@@ -476,6 +554,7 @@
     });
     sel.addEventListener('change', function () { mostrar(sel.value); });
     H.$('proxima').addEventListener('click', proxima);
+    H.$('filtro').addEventListener('change', function () { filtrar(H.$('filtro').value); });
     window.addEventListener('hashchange', function () { var t = tipoValido(location.hash.slice(1)); if (t && t !== atual) mostrar(t); });
     H.mostrar('barra', true);
 
