@@ -33,15 +33,18 @@
   // juntos depois de saber quantas são (eram um depois do outro: 12 idas e voltas nos comentários
   // dos Padres, 12/12/2026).
   var LOTE = 1000;
-  async function respostasDe(sb, pagina) {
+  async function respostasDe(sb, pagina, colunas, total) {
     var respostas = {};
     function tabela() { return sb.schema('conta').from('respostas_privadas'); }
-    var n = await tabela().select('item', { count: 'exact', head: true }).eq('pagina', pagina);
-    if (n.error) throw n.error;
+    if (total === undefined) {
+      var n = await tabela().select('item', { count: 'exact', head: true }).eq('pagina', pagina);
+      if (n.error) throw n.error;
+      total = n.count || 0;
+    }
     var lotes = [];
     // Um lote a mais, caso alguma resposta entre entre a contagem e a leitura.
-    for (var de = 0; de <= (n.count || 0); de += LOTE) {
-      lotes.push(tabela().select('item, decisao, texto, explicacao, atualizado_em, lida')
+    for (var de = 0; de <= total; de += LOTE) {
+      lotes.push(tabela().select(colunas || 'item, decisao, texto, explicacao, atualizado_em, lida')
         .eq('pagina', pagina).order('item').range(de, de + LOTE - 1));
     }
     (await Promise.all(lotes)).forEach(function (r) {
@@ -82,13 +85,16 @@
     try { db.transaction('paginas', 'readwrite').objectStore('paginas').put(valor, tipo); } catch (e) {}
   }
 
-  async function conteudoDe(sb, tipo) {
-    var tabela = sb.schema('conta').from('paginas_privadas');
-    var v = await tabela.select('atualizado_em').eq('slug', tipo).maybeSingle();
-    if (v.error) throw v.error;
-    if (!v.data) return { capitulos: [] };
+  // versao: o atualizado_em da página no banco, quando já se sabe (a contagem de /admin/ o pede antes).
+  async function conteudoDe(sb, tipo, versao) {
+    if (versao === undefined) {
+      var v = await sb.schema('conta').from('paginas_privadas').select('atualizado_em').eq('slug', tipo).maybeSingle();
+      if (v.error) throw v.error;
+      versao = v.data ? v.data.atualizado_em : null;
+    }
+    if (!versao) return { capitulos: [] };
     var g = await guardada(tipo);
-    if (g && g.atualizado_em === v.data.atualizado_em && g.dados) return g.dados;
+    if (g && g.atualizado_em === versao && g.dados) return g.dados;
     var r = await sb.schema('conta').from('paginas_privadas').select('dados, atualizado_em').eq('slug', tipo).maybeSingle();
     if (r.error) throw r.error;
     var dados = (r.data && r.data.dados) || { capitulos: [] };
@@ -126,5 +132,42 @@
     return n;
   }
 
-  window.TaioeFila = { TIPOS: TIPOS, PAGINAS: PAGINAS, tiposDa: tiposDa, paginaDe: paginaDe, carregar: carregar, contar: contar };
+  /* Quantos itens de um tipo esperam resposta, para o total de /admin/ (pedido do Gere, 12/12/2026:
+     a página contava tudo na hora, baixando o conteúdo e as respostas inteiras de cada tipo). Agora
+     a conta fica guardada neste aparelho (localStorage «hub:contagem:<tipo>») com uma marca feita de
+     três consultas pequenas: a versão da página, quantas respostas há e a hora da última. Se a marca
+     não mudou, a conta guardada vale; se mudou, conta de novo com o conteúdo guardado (IndexedDB) e
+     só a coluna «item» das respostas. «Faltam» não depende de «lida», que por isso fica fora da marca. */
+  var CONTAGEM = 'hub:contagem:';
+  function contagemGuardada(tipo) {
+    try { return JSON.parse(localStorage.getItem(CONTAGEM + tipo) || 'null'); } catch (e) { return null; }
+  }
+  function guardarContagem(tipo, v) {
+    try { localStorage.setItem(CONTAGEM + tipo, JSON.stringify(v)); } catch (e) {}
+  }
+  // A última conta guardada de um tipo (para mostrar logo, antes de conferir), ou null.
+  function faltamGuardado(tipo) { var g = contagemGuardada(tipo); return g ? g.faltam : null; }
+
+  async function faltamEm(sb, tipo) {
+    function respostas() { return sb.schema('conta').from('respostas_privadas'); }
+    var q = await Promise.all([
+      sb.schema('conta').from('paginas_privadas').select('atualizado_em').eq('slug', tipo).maybeSingle(),
+      respostas().select('item', { count: 'exact', head: true }).eq('pagina', tipo),
+      respostas().select('atualizado_em').eq('pagina', tipo).order('atualizado_em', { ascending: false }).limit(1)
+    ]);
+    q.forEach(function (r) { if (r.error) throw r.error; });
+    var versao = q[0].data ? q[0].data.atualizado_em : null, total = q[1].count || 0;
+    var marca = [versao, total, ((q[2].data || [])[0] || {}).atualizado_em || ''].join('|');
+    var g = contagemGuardada(tipo);
+    if (g && g.marca === marca) return g.faltam;
+    var feito = await Promise.all([conteudoDe(sb, tipo, versao), versao ? respostasDe(sb, tipo, 'item', total) : {}]);
+    var faltam = itensDaPagina(feito[0]).filter(function (id) { return !feito[1][id]; }).length;
+    guardarContagem(tipo, { marca: marca, faltam: faltam });
+    return faltam;
+  }
+
+  window.TaioeFila = {
+    TIPOS: TIPOS, PAGINAS: PAGINAS, tiposDa: tiposDa, paginaDe: paginaDe, carregar: carregar, contar: contar,
+    faltamEm: faltamEm, faltamGuardado: faltamGuardado
+  };
 })();
