@@ -29,23 +29,76 @@
   function tiposDa(pagina) { return TIPOS.filter(function (t) { return t.pagina === pagina; }); }
   function paginaDe(tipo) { var t = TIPOS.filter(function (x) { return x.id === tipo; })[0]; return t ? t.pagina : ''; }
 
-  // As respostas de uma página, em lotes de 1000 (o máximo que a API devolve de uma vez).
+  // As respostas de uma página, em lotes de 1000 (o máximo que a API devolve de uma vez), todos
+  // juntos depois de saber quantas são (eram um depois do outro: 12 idas e voltas nos comentários
+  // dos Padres, 12/12/2026).
+  var LOTE = 1000;
   async function respostasDe(sb, pagina) {
     var respostas = {};
-    for (var de = 0; ; de += 1000) {
-      var r = await sb.schema('conta').from('respostas_privadas').select('item, decisao, texto, explicacao, atualizado_em, lida')
-        .eq('pagina', pagina).order('item').range(de, de + 999);
+    function tabela() { return sb.schema('conta').from('respostas_privadas'); }
+    var n = await tabela().select('item', { count: 'exact', head: true }).eq('pagina', pagina);
+    if (n.error) throw n.error;
+    var lotes = [];
+    // Um lote a mais, caso alguma resposta entre entre a contagem e a leitura.
+    for (var de = 0; de <= (n.count || 0); de += LOTE) {
+      lotes.push(tabela().select('item, decisao, texto, explicacao, atualizado_em, lida')
+        .eq('pagina', pagina).order('item').range(de, de + LOTE - 1));
+    }
+    (await Promise.all(lotes)).forEach(function (r) {
       if (r.error) throw r.error;
       (r.data || []).forEach(function (x) { respostas[x.item] = x; });
-      if ((r.data || []).length < 1000) break;
-    }
+    });
     return respostas;
   }
 
-  async function carregarPagina(sb, tipo) {
-    var r = await sb.schema('conta').from('paginas_privadas').select('titulo, dados, atualizado_em').eq('slug', tipo).maybeSingle();
+  /* O conteúdo de cada página fica guardado neste aparelho (IndexedDB «hub:paginas») e só se baixa
+     de novo quando muda no banco (atualizado_em). Os comentários dos Padres passam de 11 MB e eram
+     baixados inteiros a cada visita (12/12/2026). Sem IndexedDB, baixa sempre, como antes. «Sair e
+     apagar os dados deste aparelho» apaga a base junto com as outras do prefixo hub:. */
+  function base() {
+    return new Promise(function (ok) {
+      try {
+        var req = indexedDB.open('hub:paginas', 1);
+        req.onupgradeneeded = function () { req.result.createObjectStore('paginas'); };
+        req.onsuccess = function () { ok(req.result); };
+        req.onerror = req.onblocked = function () { ok(null); };
+      } catch (e) { ok(null); }
+    });
+  }
+  async function guardada(tipo) {
+    var db = await base();
+    if (!db) return null;
+    return new Promise(function (ok) {
+      try {
+        var req = db.transaction('paginas').objectStore('paginas').get(tipo);
+        req.onsuccess = function () { ok(req.result || null); };
+        req.onerror = function () { ok(null); };
+      } catch (e) { ok(null); }
+    });
+  }
+  async function guardar(tipo, valor) {
+    var db = await base();
+    if (!db) return;
+    try { db.transaction('paginas', 'readwrite').objectStore('paginas').put(valor, tipo); } catch (e) {}
+  }
+
+  async function conteudoDe(sb, tipo) {
+    var tabela = sb.schema('conta').from('paginas_privadas');
+    var v = await tabela.select('atualizado_em').eq('slug', tipo).maybeSingle();
+    if (v.error) throw v.error;
+    if (!v.data) return { capitulos: [] };
+    var g = await guardada(tipo);
+    if (g && g.atualizado_em === v.data.atualizado_em && g.dados) return g.dados;
+    var r = await sb.schema('conta').from('paginas_privadas').select('dados, atualizado_em').eq('slug', tipo).maybeSingle();
     if (r.error) throw r.error;
-    return { tipo: tipo, dados: (r.data && r.data.dados) || { capitulos: [] }, respostas: await respostasDe(sb, tipo) };
+    var dados = (r.data && r.data.dados) || { capitulos: [] };
+    if (r.data) guardar(tipo, { atualizado_em: r.data.atualizado_em, dados: dados });
+    return dados;
+  }
+
+  async function carregarPagina(sb, tipo) {
+    var feito = await Promise.all([conteudoDe(sb, tipo), respostasDe(sb, tipo)]);
+    return { tipo: tipo, dados: feito[0], respostas: feito[1] };
   }
 
   function carregar(sb, tipo) { return carregarPagina(sb, tipo); }
