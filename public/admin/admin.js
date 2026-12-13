@@ -16,17 +16,23 @@
   // Só caminhos do próprio site ou https.
   function seguro(u) { return /^(\/(?!\/)|https:\/\/)/.test(u || '') ? u : ''; }
 
-  // Quantos itens esperam o Gere numa das três páginas (pendências, comentários, notas), somando os
-  // tipos dela (fila.js).
-  async function contarPendencias(alvo, pagina) {
-    var n = 0;
-    try {
-      (await Promise.all(TaioeFila.tiposDa(pagina).map(function (t) { return TaioeFila.carregar(sb, t.id); })))
-        .forEach(function (c) { n += TaioeFila.contar(c).faltam; });
-    } catch (e) { return; }
+  function mostrarEspera(alvo, n) {
     alvo.textContent = n ? (n === 1 ? '1 espera você' : n + ' esperam você') : 'nada esperando';
     alvo.hidden = false;
-    if (n) alvo.classList.add('espera');
+    alvo.classList.toggle('espera', !!n);
+  }
+
+  // Quantos itens esperam o Gere numa das três páginas (pendências, comentários, notas), somando os
+  // tipos dela. Mostra logo a última conta guardada neste aparelho e a corrige se algo mudou no
+  // banco (TaioeFila.faltamEm; antes baixava tudo a cada visita, 12/12/2026).
+  async function contarPendencias(alvo, pagina) {
+    var tipos = TaioeFila.tiposDa(pagina), antes = 0, tem = true;
+    tipos.forEach(function (t) { var g = TaioeFila.faltamGuardado(t.id); if (g === null) tem = false; else antes += g; });
+    if (tem) mostrarEspera(alvo, antes);
+    var n = 0;
+    try { (await Promise.all(tipos.map(function (t) { return TaioeFila.faltamEm(sb, t.id); }))).forEach(function (x) { n += x; }); }
+    catch (e) { return; }
+    mostrarEspera(alvo, n);
   }
 
   // Os pedidos de livros feitos em /admin/sugestoes/ que o Claude ainda não viu.
@@ -38,13 +44,19 @@
     alvo.hidden = false;
   }
 
-  // Quantos livros estão na fila única de /admin/pedidos/ (ordem.js), sem os em andamento.
+  // Quantos livros estão na fila única de /admin/pedidos/ (ordem.js), sem os em andamento. Mostra
+  // logo o último número visto neste aparelho e o atualiza.
+  var CHAVE_FILA = 'hub:contagem:fila';
+  function mostrarFila(alvo, n) { alvo.textContent = n === 1 ? '1 na fila' : n + ' na fila'; alvo.hidden = false; }
   async function contarFila(alvo) {
+    var antes = null;
+    try { antes = JSON.parse(localStorage.getItem(CHAVE_FILA) || 'null'); } catch (e) {}
+    if (typeof antes === 'number') mostrarFila(alvo, antes);
     var n;
     try { var c = await TaioePedidos.carregar(sb); n = TaioePedidos.montar(c.dados, c.respostas).fila.length; }
     catch (e) { return; }
-    alvo.textContent = n === 1 ? '1 na fila' : n + ' na fila';
-    alvo.hidden = false;
+    try { localStorage.setItem(CHAVE_FILA, String(n)); } catch (e) {}
+    mostrarFila(alvo, n);
   }
 
   function item(x) {

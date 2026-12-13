@@ -60,8 +60,9 @@
       }), { onConflict: 'pagina,item' })
       .select('item, decisao, texto, explicacao, atualizado_em, lida');
     if (r.error) throw r.error;
-    (r.data || []).forEach(function (x) { est.c.respostas[x.item] = x; });
-    est.cartoes.forEach(function (c) { c.atualizar(); });
+    var mudou = {};
+    (r.data || []).forEach(function (x) { est.c.respostas[x.item] = x; mudou[x.item] = true; });
+    est.cartoes.forEach(function (c) { if (mudou[c.id]) c.atualizar(); });
     resumir();
   }
   var ESPERA = 900;   // ms depois da última tecla
@@ -317,15 +318,12 @@
 
   // ------------------------------------------------------------ uma página de revisão
 
-  function cabecalhoCap(est, cap, destino) {
-    var w = el('section', 'capitulo');
-    w.setAttribute('data-grupo', grupoDe(est.tipo, cap).id);
+  function cabecalhoCap(cap, w) {
     w.appendChild(el('h2', 'titulo-cap', cap.rotulo));
     var p = el('p', 'pequeno');
     if (seguro(cap.url)) p.appendChild(link(cap.url, cap.rotuloUrl || 'Abrir o capítulo'));
     if (cap.estado) p.appendChild(document.createTextNode(' · ' + cap.estado));
     if (p.firstChild) w.appendChild(p);
-    destino.appendChild(w);
     return w;
   }
   function cabecalhoSec(s, capEl) {
@@ -343,15 +341,19 @@
 
   // Cada capítulo e cada seção aparecem no bloco da fila (sem resposta) e/ou no do fim (já
   // respondidos, esperando o Claude); o que o Claude já aplicou não aparece.
+  /* Os cartões se montam aos poucos (12/12/2026): os comentários dos Padres têm mais de 11 mil
+     itens, e montar todos de uma vez travava a página. Aqui cada capítulo vira só um lugar vazio
+     (est.blocos); desenhar() o preenche quando ele chega perto na rolagem (encher()). */
   function montarPagina(est, fila, fim) {
     var respostas = est.c.respostas;
+    est.blocos = { fila: [], fim: [] };
     function destino(x) {
       if (x.tipo === 'casos') return null;
       var r = respostas[x.id];
       return !r ? 'fila' : (r.lida ? 'fora' : 'fim');
     }
     ((est.c.dados || {}).capitulos || []).forEach(function (cap) {
-      var blocos = {}, raiz = { fila: fila, fim: fim }, tem = {};
+      var tem = {}, partes = { fila: [], fim: [] };
       (cap.secoes || []).forEach(function (s) { (s.itens || []).forEach(function (x) { tem[destino(x)] = true; }); });
       // Seção só de leitura (os casos de um estudo): vai com o resto do capítulo.
       var kLeitura = tem.fila ? 'fila' : tem.fim ? 'fim' : null;
@@ -364,13 +366,61 @@
         ['fila', 'fim'].forEach(function (k) {
           var soLeitura = !por.fila.length && !por.fim.length && leitura.length && k === kLeitura;
           if (!por[k].length && !soLeitura) return;
-          var capEl = blocos[k] || (blocos[k] = cabecalhoCap(est, cap, raiz[k]));
-          var secEl = cabecalhoSec(s, capEl);
-          leitura.forEach(function (x) { secEl.appendChild(itemCasos(x)); });
-          por[k].forEach(function (x) { secEl.appendChild(cartao(est, x)); });
+          partes[k].push({ secao: s, leitura: leitura, itens: por[k] });
         });
       });
+      ['fila', 'fim'].forEach(function (k) {
+        if (!partes[k].length) return;
+        var w = el('section', 'capitulo'), g = grupoDe(est.tipo, cap).id;
+        w.setAttribute('data-grupo', g);
+        (k === 'fila' ? fila : fim).appendChild(w);
+        var n = partes[k].reduce(function (t, p) { return t + p.itens.length + p.leitura.length; }, 0);
+        est.blocos[k].push({ cap: cap, el: w, grupo: g, partes: partes[k], n: n, feito: false });
+      });
     });
+  }
+
+  function desenhar(est, b) {
+    if (b.feito) return;
+    b.feito = true;
+    var antes = est.cartoes.length;
+    cabecalhoCap(b.cap, b.el);
+    b.partes.forEach(function (p) {
+      var secEl = cabecalhoSec(p.secao, b.el);
+      p.leitura.forEach(function (x) { secEl.appendChild(itemCasos(x)); });
+      p.itens.forEach(function (x) { secEl.appendChild(cartao(est, x)); });
+    });
+    est.cartoes.slice(antes).forEach(function (c) { c.atualizar(); });
+  }
+
+  // Desenha os próximos capítulos ainda vazios (do filtro atual), uns 40 cartões. false: acabou.
+  var POR_VEZ = 40;
+  function desenharMais(est, k) {
+    var f = filtroDe(est), n = 0, algum = false;
+    for (var i = 0; i < est.blocos[k].length && n < POR_VEZ; i++) {
+      var b = est.blocos[k][i];
+      if (b.feito || (f && b.grupo !== f)) continue;
+      desenhar(est, b); n += b.n; algum = true;
+    }
+    return algum;
+  }
+
+  // Enquanto o fim do que já está desenhado estiver a menos de duas telas, desenha mais.
+  var FOLGA = 2000;
+  function encher(est) {
+    if (est.enchendo || !est.raiz) return;
+    est.enchendo = true;
+    (function passo() {
+      var mais = false;
+      if (atual === est.tipo) {
+        ['fila', 'fim'].forEach(function (k) {
+          var s = est.sentinelas[k];
+          if (!s || (k === 'fim' && !est.detalhes.open)) return;
+          if (s.getBoundingClientRect().top < window.innerHeight + FOLGA && desenharMais(est, k)) mais = true;
+        });
+      }
+      if (mais) requestAnimationFrame(passo); else est.enchendo = false;
+    })();
   }
 
   // ------------------------------------------------------------ filtro por livro ou obra
@@ -413,8 +463,9 @@
       c.hidden = !!f && c.getAttribute('data-grupo') !== f;
     });
     var vazio = est.raiz.querySelector('.vazio-filtro');
-    var algum = Array.prototype.some.call(est.raiz.querySelectorAll('.fila .capitulo'), function (c) { return !c.hidden; });
+    var algum = est.blocos.fila.some(function (b) { return !f || b.grupo === f; });
     vazio.hidden = !f || algum;
+    encher(est);
   }
   function montarFiltro(est) {
     var sel = H.$('filtro'), lista = grupos(est), f = filtroDe(est);
@@ -447,17 +498,30 @@
     var fila = el('div', 'fila'), fim = el('div', 'fila-fim');
     montarPagina(est, fila, fim);
     raiz.appendChild(fila);
-    if (!fila.firstChild) fila.appendChild(el('p', 'vazio', 'Nada esperando você aqui.'));
+    if (!est.blocos.fila.length) fila.appendChild(el('p', 'vazio', 'Nada esperando você aqui.'));
     var vazio = el('p', 'vazio-filtro', 'Nada esperando você neste filtro.'); vazio.hidden = true;
     fila.appendChild(vazio);
-    if (fim.firstChild) {
+    est.sentinelas = { fila: el('div', 'sentinela') };
+    raiz.appendChild(est.sentinelas.fila);
+    est.detalhes = { open: false };
+    if (est.blocos.fim.length) {
       var n = F.contar(est.c).respondidas;
       var det = el('details', 'respondidas');
       det.appendChild(el('summary', null, (n === 1 ? '1 já respondida' : n + ' já respondidas') + ', esperando o Claude aplicar'));
       det.appendChild(fim);
+      est.sentinelas.fim = el('div', 'sentinela');
+      det.appendChild(est.sentinelas.fim);
+      det.addEventListener('toggle', function () { encher(est); });
+      est.detalhes = det;
       raiz.appendChild(det);
     }
-    est.cartoes.forEach(function (c) { c.atualizar(); });
+    if ('IntersectionObserver' in window) {
+      var obs = new IntersectionObserver(function () { encher(est); }, { rootMargin: '0px 0px ' + FOLGA + 'px 0px' });
+      obs.observe(est.sentinelas.fila);
+      if (est.sentinelas.fim) obs.observe(est.sentinelas.fim);
+    } else {
+      window.addEventListener('scroll', function () { encher(est); }, { passive: true });
+    }
     return raiz;
   }
 
@@ -486,9 +550,14 @@
     var est = estados[atual];
     if (!est || !est.raiz) return;
     var barra = H.$('barra').getBoundingClientRect().bottom;
-    var todas = Array.prototype.filter.call(est.raiz.querySelectorAll('.fila .pendencia'), function (c) { return !c.classList.contains('respondido') && !c.closest('.capitulo').hidden; });
+    var todas, alvo;
+    // Se nada do que já está desenhado serve, desenha mais e procura de novo.
+    do {
+      todas = Array.prototype.filter.call(est.raiz.querySelectorAll('.fila .pendencia'), function (c) { return !c.classList.contains('respondido') && !c.closest('.capitulo').hidden; });
+      alvo = todas.filter(function (c) { return c.getBoundingClientRect().top > barra + 12; })[0];
+    } while (!alvo && desenharMais(est, 'fila'));
     if (!todas.length) return;
-    var alvo = todas.filter(function (c) { return c.getBoundingClientRect().top > barra + 12; })[0] || todas[0];
+    alvo = alvo || todas[0];
     // A primeira pendência de uma seção (ou de um capítulo) aparece com o título dela.
     var topo = alvo, pai = alvo.parentNode;
     if (pai.classList.contains('secao') && pai.querySelector('.pendencia') === alvo) {

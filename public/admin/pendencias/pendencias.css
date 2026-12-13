@@ -25,6 +25,9 @@ main.revisao { max-width: 760px; padding-top: 0; }
 }
 
 .capitulo { margin: 18px 0 40px; }
+/* Capítulo ainda não desenhado (montagem aos poucos, pendencias.js): sem espaço. */
+.capitulo:empty { display: none; }
+.sentinela { height: 1px; }
 .titulo-cap { font-size: 1.5rem; font-weight: 800; margin: 0 0 2px; }
 .capitulo > .pequeno, .sub-secao { color: var(--apagado); }
 /* Os links de apoio («Abrir o capítulo», «ver no site», «original»): sem sublinhado até o cursor passar. */
