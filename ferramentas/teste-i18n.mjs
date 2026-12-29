@@ -15,7 +15,7 @@ import vm from 'node:vm';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const LINGUAS = ['pt', 'es', 'en'];
-const PREFIXOS = /^(comum|erro|inicio|p404|entrar|cadastro|confirmar|excluir|conta|legal)\./;
+const PREFIXOS = /^(comum|erro|p404|entrar|cadastro|confirmar|excluir|conta|legal)\./;
 const LIVRES = new Set(['Taioé', 'Taioé Cards', 'Cards', 'contato@taioe.com.br', 'Português', 'Español', 'English', '·']);
 const VAZIOS = new Set(['meta', 'link', 'input', 'br', 'img', 'hr', 'source', 'wbr']);
 const ATRIBUTOS = ['aria-label', 'title', 'placeholder', 'alt'];
@@ -74,10 +74,9 @@ for (const p of todos.filter((f) => f.endsWith('.html'))) {
   if (/<script(?![^>]*\ssrc=)[^>]*>/i.test(html)) falha(`${nome}: <script> inline`);
   if (/<style[\s>]/i.test(html) || /\sstyle\s*=/i.test(html)) falha(`${nome}: estilo inline`);
   if (/\son[a-z]+\s*=/i.test(html)) falha(`${nome}: atributo on…= (script inline)`);
+  if (nome === 'index.html') continue;   // o início é só a logo, sem texto nem língua (29/12/2026)
   if (!/<footer class="rodape">[^]*<select data-seletor-lingua>[^]*<\/footer>/.test(html)) falha(`${nome}: sem seletor de língua no rodapé`);
-  // o sessao-guardada.js (no <head>, sem textos) não depende do i18n
-  const scripts = [...html.matchAll(/<script[^>]*\ssrc="([^"]+)"/g)].map((m) => m[1])
-    .filter((s) => s !== '/comum/sessao-guardada.js');
+  const scripts = [...html.matchAll(/<script[^>]*\ssrc="([^"]+)"/g)].map((m) => m[1]);
   if (scripts[0] !== '/comum/textos-i18n.js' || scripts[1] !== '/comum/i18n.js') falha(`${nome}: textos-i18n.js e i18n.js devem vir antes dos outros scripts`);
 
   const pilha = [];
